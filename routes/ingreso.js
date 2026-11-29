@@ -6,7 +6,11 @@ const pool = require('../db'); // Ajusta la ruta a tu conexión 'db' según la u
 // Petición: GET /api/ingreso/inventario/:id_inventario?fecha=2026-08-24
 router.get('/inventario/:id_inventario', async (req, res) => {
   const { id_inventario } = req.params;
-  const { fecha } = req.query;
+  const { fecha, fecha_inicio, fecha_fin } = req.query;
+
+  // Si solo llega una de las dos fechas, se usa como día único
+  const inicio = fecha_inicio || fecha_fin || fecha || null;
+  const fin = fecha_fin || fecha_inicio || fecha || null;
 
   try {
     let queryText = `
@@ -27,10 +31,10 @@ router.get('/inventario/:id_inventario', async (req, res) => {
 
     const queryParams = [id_inventario];
 
-    if (fecha) {
-      // Convierte fecha_creacion a hora Perú (UTC-5) y compara solo el día
-      queryText += ` AND (fecha_creacion - INTERVAL '5 hours')::date = $2::date`;
-      queryParams.push(fecha);
+    if (inicio && fin) {
+      // Convierte fecha_creacion a hora Perú (UTC-5) y compara solo el día (inclusivo)
+      queryText += ` AND (fecha_creacion - INTERVAL '5 hours')::date BETWEEN $2::date AND $3::date`;
+      queryParams.push(inicio, fin);
     }
 
     queryText += ` ORDER BY fecha_creacion DESC`;

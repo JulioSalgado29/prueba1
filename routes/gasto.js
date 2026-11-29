@@ -2,11 +2,16 @@ const express = require('express');
 const router = express.Router();
 const pool = require('../db'); // Ajusta la ruta a tu conexión 'db' según la ubicación de tus carpetas
 
-// 1. Listar gastos de un inventario y filtrado opcional por fecha (YYYY-MM-DD)
-// Petición: GET /api/gasto/inventario/:id_inventario?fecha=2026-08-24
+// 1. Listar gastos de un inventario con filtro opcional por RANGO de fechas (YYYY-MM-DD)
+// Petición: GET /api/gasto/inventario/:id_inventario?fecha_inicio=2026-08-24&fecha_fin=2026-08-30
+// (Compatibilidad: ?fecha=YYYY-MM-DD sigue funcionando como un solo día)
 router.get('/inventario/:id_inventario', async (req, res) => {
   const { id_inventario } = req.params;
-  const { fecha } = req.query;
+  const { fecha, fecha_inicio, fecha_fin } = req.query;
+
+  // Si solo llega una de las dos fechas, se usa como día único
+  const inicio = fecha_inicio || fecha_fin || fecha || null;
+  const fin = fecha_fin || fecha_inicio || fecha || null;
 
   try {
     let queryText = `
@@ -27,10 +32,10 @@ router.get('/inventario/:id_inventario', async (req, res) => {
 
     const queryParams = [id_inventario];
 
-    if (fecha) {
-      // Convierte fecha_creacion a hora Perú (UTC-5) y compara solo el día
-      queryText += ` AND (fecha_creacion - INTERVAL '5 hours')::date = $2::date`;
-      queryParams.push(fecha);
+    if (inicio && fin) {
+      // Convierte fecha_creacion a hora Perú (UTC-5) y compara solo el día (inclusivo)
+      queryText += ` AND (fecha_creacion - INTERVAL '5 hours')::date BETWEEN $2::date AND $3::date`;
+      queryParams.push(inicio, fin);
     }
 
     queryText += ` ORDER BY fecha_creacion DESC`;
@@ -42,7 +47,6 @@ router.get('/inventario/:id_inventario', async (req, res) => {
     res.status(500).json({ error: 'Error interno del servidor' });
   }
 });
-
 module.exports = router;
 // 2. Buscar gasto por ID
 // Petición: GET /api/gasto/:id
