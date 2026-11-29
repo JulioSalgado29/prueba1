@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../db');
+const { resolverPagos, insertarPagos, actualizarPagos } = require('../utils/pagosVenta');
 
 // 0. Límites del calendario: primer día del mes de la primera venta y
 //    último día del mes de la última venta (ajuste UTC -5). Texto 'YYYY-MM-DD'
@@ -103,7 +104,28 @@ router.get('/inventario/:id_inventario', async (req, res) => {
     }
 });
 
+// 1.1 Desglose de pagos de una venta (se usa al editar)
+// Petición: GET /api/fila_venta/:id_fila_venta/pagos
+router.get('/:id_fila_venta/pagos', async (req, res) => {
+    const { id_fila_venta } = req.params;
+
+    try {
+        const resultado = await pool.query(
+            `SELECT metodo_pago, monto
+             FROM venta_pago
+             WHERE id_fila_venta = $1
+             ORDER BY id_venta_pago`,
+            [id_fila_venta]
+        );
+        res.json(resultado.rows);
+    } catch (error) {
+        console.error('Error en GET /api/fila_venta/:id/pagos:', error.message);
+        res.status(500).json({ error: 'Error interno del servidor' });
+    }
+});
+
 // 2. Eliminar venta o muestra con reversa de stock atómica
+// (venta_pago se elimina solo, por el ON DELETE CASCADE)
 // Petición: DELETE /api/fila_venta/:id_fila_venta
 router.delete('/:id_fila_venta', async (req, res) => {
     const { id_fila_venta } = req.params;
@@ -258,7 +280,8 @@ router.post('/', async (req, res) => {
         fecha_venta,
         usuario_creacion,
         email_user,
-        muestra = false
+        muestra = false,
+        pagos // [{ metodo_pago, monto }] (opcional para apps antiguas)
     } = req.body;
 
     const client = await pool.connect();
@@ -267,6 +290,7 @@ router.post('/', async (req, res) => {
         await client.query('BEGIN');
 
         const fechaFinalVenta = (fecha_venta && fecha_venta.trim() !== '') ? fecha_venta : new Date();
+        const filasPago = resolverPagos(pagos, metodo_pago, precio_venta_total);
 
         // A. Insertar en tabla `venta`
         const ventaRes = await client.query(
@@ -354,6 +378,13 @@ router.post('/', async (req, res) => {
             valuesFila
         );
 
+        // B.2 Guardar el desglose por método de pago (misma transacción)
+        await insertarPagos(client, {
+            idFilaVenta: filaVentaRes.rows[0].id_fila_venta,
+            idVenta: id_venta,
+            filas: filasPago
+        });
+
         // C. Si NO es muestra, descontar stock de `subfila_inventario`
         if (!muestra) {
             const subfilaRes = await client.query(
@@ -386,7 +417,7 @@ router.post('/', async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error en POST /api/fila_venta:', error.message);
-        res.status(500).json({ error: error.message || 'Error interno del servidor' });
+        res.status(error.status || 500).json({ error: error.message || 'Error interno del servidor' });
     } finally {
         client.release();
     }
@@ -409,7 +440,8 @@ router.put('/:id_fila_venta', async (req, res) => {
         id_tienda = null,
         fecha_venta,
         usuario_creacion,
-        email_user
+        email_user,
+        pagos // [{ metodo_pago, monto }] (opcional para apps antiguas)
     } = req.body;
 
     const client = await pool.connect();
@@ -624,6 +656,14 @@ router.put('/:id_fila_venta', async (req, res) => {
                 ]
             );
         }
+
+        // F. Actualizar el desglose (compara contra los datos anteriores)
+        await actualizarPagos(client, {
+            ventaAntigua,
+            pagos,
+            metodoPago: metodo_pago,
+            total: precio_venta_total
+        });
 
         await client.query('COMMIT');
         res.json({

@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../db');
+const { resolverPagos, insertarPagos } = require('../utils/pagosVenta');
 
 // 1. Obtener catálogo de calzados por ID de inventario con sus atributos booleanos
 // Petición: GET /api/fila_venta_multiple/calzados/:id_inventario
@@ -142,8 +143,12 @@ router.post('/batch', async (req, res) => {
                 lugar_venta,
                 id_tienda = null,
                 fecha_venta,
-                id_dueno_muestra = null
+                id_dueno_muestra = null,
+                pagos // [{ metodo_pago, monto }] (opcional para apps antiguas)
             } = item;
+
+            // Valida el desglose antes de escribir; si falla se revierte todo el lote
+            const filasPago = resolverPagos(pagos, metodo_pago, precio_venta_total);
 
             const fechaFinal = (fecha_venta && fecha_venta.trim() !== '') ? fecha_venta : new Date();
 
@@ -220,6 +225,13 @@ router.post('/batch', async (req, res) => {
                     id_dueno_muestra
                 ]
             );
+
+            // B.2 Guardar el desglose por método de pago (misma transacción)
+            await insertarPagos(client, {
+                idFilaVenta: filaVentaRes.rows[0].id_fila_venta,
+                idVenta: id_venta,
+                filas: filasPago
+            });
 
             // C. Descontar stock de `subfila_inventario`
             const subfilaRes = await client.query(
