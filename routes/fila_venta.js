@@ -680,4 +680,81 @@ router.put('/:id_fila_venta', async (req, res) => {
     }
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// PEGAR EN: routes/fila_venta.js
+// DÓNDE: justo ANTES de `module.exports = router;` (al final del archivo).
+// No choca con las otras rutas (es POST con una ruta propia).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// 5. Cambiar la fecha de VARIAS ventas a la vez (edición grupal de fecha)
+// Petición: POST /api/fila_venta/cambiar-fecha-multiple
+// Body: { id_inventario, ids: [12, 15, 18], fecha_venta: "2026-11-29T15:30:00.000Z" }
+router.post('/cambiar-fecha-multiple', async (req, res) => {
+    const { id_inventario, ids, fecha_venta } = req.body;
+
+    if (!id_inventario) {
+        return res.status(400).json({ error: 'El id_inventario es obligatorio.' });
+    }
+    if (!Array.isArray(ids) || ids.length === 0) {
+        return res.status(400).json({ error: 'Debes enviar al menos una venta.' });
+    }
+
+    const idsNum = [...new Set(ids.map((x) => parseInt(x, 10)))].filter((n) => Number.isInteger(n));
+    if (idsNum.length === 0) {
+        return res.status(400).json({ error: 'Los ids enviados no son válidos.' });
+    }
+
+    const fecha = new Date(fecha_venta);
+    if (!fecha_venta || isNaN(fecha.getTime())) {
+        return res.status(400).json({ error: 'La fecha enviada no es válida.' });
+    }
+
+    const client = await pool.connect();
+
+    try {
+        await client.query('BEGIN');
+
+        // A. fila_venta (solo las del inventario indicado)
+        const filasRes = await client.query(
+            `UPDATE fila_venta
+                SET fecha_venta = $1
+              WHERE id_fila_venta = ANY($2::bigint[])
+                AND id_inventario = $3
+          RETURNING id_fila_venta, id_venta`,
+            [fecha.toISOString(), idsNum, id_inventario]
+        );
+
+        if (filasRes.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'No se encontraron ventas para actualizar.' });
+        }
+
+        // B. venta (tabla principal) para mantener ambas fechas sincronizadas
+        const idsVenta = filasRes.rows
+            .map((r) => r.id_venta)
+            .filter((v) => v !== null && v !== undefined);
+
+        if (idsVenta.length > 0) {
+            await client.query(
+                `UPDATE venta
+                    SET fecha_venta = $1
+                  WHERE id_venta = ANY($2::bigint[])`,
+                [fecha.toISOString(), idsVenta]
+            );
+        }
+
+        await client.query('COMMIT');
+        res.json({
+            message: `Fecha actualizada en ${filasRes.rows.length} venta(s).`,
+            actualizadas: filasRes.rows.length
+        });
+    } catch (error) {
+        await client.query('ROLLBACK');
+        console.error('Error en POST /api/fila_venta/cambiar-fecha-multiple:', error.message);
+        res.status(500).json({ error: 'Error al actualizar las fechas.' });
+    } finally {
+        client.release();
+    }
+});
+
 module.exports = router;
