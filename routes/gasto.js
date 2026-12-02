@@ -190,4 +190,53 @@ router.delete('/:id', async (req, res) => {
   }
 });
 
+// 6. Cambiar la fecha de VARIOS gastos a la vez (edición grupal de fecha)
+// Petición: POST /api/gasto/cambiar-fecha-multiple
+// Body: { id_inventario, ids: [12, 15, 18], fecha_creacion: "2026-11-29T15:30:00.000Z" }
+// NOTA: solo se modifica fecha_creacion (no email_usuario ni usuario_creacion).
+router.post('/cambiar-fecha-multiple', async (req, res) => {
+  const { id_inventario, ids, fecha_creacion } = req.body;
+
+  if (!id_inventario) {
+    return res.status(400).json({ error: 'El id_inventario es obligatorio.' });
+  }
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return res.status(400).json({ error: 'Debes enviar al menos un gasto.' });
+  }
+
+  const idsNum = [...new Set(ids.map((x) => parseInt(x, 10)))].filter((n) => Number.isInteger(n));
+  if (idsNum.length === 0) {
+    return res.status(400).json({ error: 'Los ids enviados no son válidos.' });
+  }
+
+  const fecha = new Date(fecha_creacion);
+  if (!fecha_creacion || isNaN(fecha.getTime())) {
+    return res.status(400).json({ error: 'La fecha enviada no es válida.' });
+  }
+
+  try {
+    const resultado = await pool.query(
+      `UPDATE gasto
+          SET fecha_creacion = $1
+        WHERE id_gasto = ANY($2::bigint[])
+          AND id_inventario = $3
+          AND estado = true
+    RETURNING id_gasto`,
+      [fecha.toISOString(), idsNum, id_inventario]
+    );
+
+    if (resultado.rows.length === 0) {
+      return res.status(404).json({ error: 'No se encontraron gastos para actualizar.' });
+    }
+
+    res.json({
+      message: `Fecha actualizada en ${resultado.rows.length} gasto(s).`,
+      actualizadas: resultado.rows.length
+    });
+  } catch (error) {
+    console.error('Error en POST /api/gasto/cambiar-fecha-multiple:', error.message);
+    res.status(500).json({ error: 'Error al actualizar las fechas.' });
+  }
+});
+
 module.exports = router;
