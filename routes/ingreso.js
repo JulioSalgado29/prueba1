@@ -124,16 +124,15 @@ router.post('/', async (req, res) => {
 
 // 4. Editar ingreso
 // Petición: PUT /api/ingreso/:id
+// NOTA: al editar NO se modifican email_usuario ni usuario_creacion (se conservan los originales).
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { email_usuario, id_tienda, monto, descripcion, usuario_creacion, fecha_creacion } = req.body;
+  const { id_tienda, monto, descripcion, fecha_creacion } = req.body;
 
   // Validación rápida obligatoria
   if (!id_tienda || !monto || !descripcion || descripcion.trim() === '') {
     return res.status(400).json({ error: 'Faltan campos obligatorios (tienda, monto o descripción)' });
   }
-
-  const emailLimpio = email_usuario ? email_usuario.trim().toLowerCase() : 'anon';
 
   try {
     let resultado;
@@ -142,18 +141,18 @@ router.put('/:id', async (req, res) => {
     if (fecha_creacion && fecha_creacion.trim() !== '') {
       resultado = await pool.query(
         `UPDATE ingreso 
-         SET email_usuario = $1, id_tienda = $2, monto = $3, descripcion = $4, usuario_creacion = $5, fecha_creacion = $6 
-         WHERE id_ingreso = $7 
+         SET id_tienda = $1, monto = $2, descripcion = $3, fecha_creacion = $4 
+         WHERE id_ingreso = $5 
          RETURNING *`,
-        [emailLimpio, id_tienda, monto, descripcion.trim(), usuario_creacion, fecha_creacion, id]
+        [id_tienda, monto, descripcion.trim(), fecha_creacion, id]
       );
     } else {
       resultado = await pool.query(
         `UPDATE ingreso 
-         SET email_usuario = $1, id_tienda = $2, monto = $3, descripcion = $4, usuario_creacion = $5 
-         WHERE id_ingreso = $6 
+         SET id_tienda = $1, monto = $2, descripcion = $3 
+         WHERE id_ingreso = $4 
          RETURNING *`,
-        [emailLimpio, id_tienda, monto, descripcion.trim(), usuario_creacion, id]
+        [id_tienda, monto, descripcion.trim(), id]
       );
     }
 
